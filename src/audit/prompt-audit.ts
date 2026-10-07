@@ -73,7 +73,7 @@ const RESPONSE_SCHEMA = {
   required: ['failures', 'summary'],
 }
 
-const DEFAULT_AUDIT_FALLBACKS = ['gemini-3.1-pro-preview', 'gemini-3.1-flash-lite']
+const DEFAULT_AUDIT_FALLBACKS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite']
 const AUDIT_MAX_RETRIES = 2
 
 function isRetryableAuditError(error: unknown): boolean {
@@ -83,7 +83,7 @@ function isRetryableAuditError(error: unknown): boolean {
 
 export async function auditPrompt(input: PromptAuditInput): Promise<PromptAuditResult> {
   const { apiKey, config, context, memories } = input
-  const primary = input.model ?? 'gemini-3.5-flash'
+  const primary = input.model ?? 'gemini-3.6-flash'
   const fallbacks = input.fallbackModels ?? DEFAULT_AUDIT_FALLBACKS
   const seen = new Set<string>()
   const modelChain = [primary, ...fallbacks].filter((m) => {
@@ -118,7 +118,6 @@ export async function auditPrompt(input: PromptAuditInput): Promise<PromptAuditR
     model: modelName,
     systemInstruction: PROMPT_AUDIT_SYSTEM,
     generationConfig: {
-      temperature: 0.2,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA as unknown as Schema,
     },

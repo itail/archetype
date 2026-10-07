@@ -72,10 +72,9 @@ export async function auditConversation(input: ConversationAuditInput): Promise<
 
   const genAI = new GoogleGenerativeAI(apiKey)
   const model = genAI.getGenerativeModel({
-    model: 'gemini-3.5-flash',
+    model: 'gemini-3.6-flash',
     systemInstruction: CONVERSATION_AUDIT_SYSTEM,
     generationConfig: {
-      temperature: 0.2,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA as unknown as Schema,
     },

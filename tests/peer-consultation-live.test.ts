@@ -65,7 +65,7 @@ Format as structured context blocks with thread IDs preserved.`,
       contextInputs: {
         rawInbox: { label: 'RAW INBOX DATA', format: 'block', priority: 'critical' },
       },
-      provider: Gemini({ model: 'gemini-3.5-flash', apiKey: GEMINI_API_KEY }),
+      provider: Gemini({ model: 'gemini-3.6-flash', apiKey: GEMINI_API_KEY }),
     }),
     { adapter, historyLimit: 10 },
   )
@@ -99,7 +99,7 @@ Thread mentions use markdown links: [Name](/thread/ID).`,
           label: 'Thread',
         },
       },
-      provider: Gemini({ model: 'gemini-3.5-flash', apiKey: GEMINI_API_KEY }),
+      provider: Gemini({ model: 'gemini-3.6-flash', apiKey: GEMINI_API_KEY }),
     }),
     {
       adapter,

@@ -31,11 +31,12 @@ export interface BrainReflectionInput {
   config: PersonaConfig
   context?: Record<string, unknown>
   memories?: Memory[]
-  /** Primary model. Default: gemini-3.5-flash (stable). */
+  /** Primary model. Default: gemini-3.6-flash (stable). */
   model?: string
   /** Optional fallback model chain. */
   fallbackModels?: string[]
-  /** Temperature for reflection. Default: 0.3 — we want a careful read, not creativity. */
+  /** @deprecated Ignored. Gemini fixed sampling to model defaults (3.6+) and
+   *  upcoming models reject the field, so it is never sent. */
   temperature?: number
 }
 
@@ -112,9 +113,8 @@ function isRetryable(error: unknown): boolean {
 
 export async function auditByBrainReflection(input: BrainReflectionInput): Promise<BrainReflectionResult> {
   const { apiKey, config, context, memories } = input
-  const primary = input.model ?? 'gemini-3.5-flash'
-  const fallbacks = input.fallbackModels ?? ['gemini-3.1-pro-preview', 'gemini-3.1-flash-lite']
-  const temperature = input.temperature ?? 0.3
+  const primary = input.model ?? 'gemini-3.6-flash'
+  const fallbacks = input.fallbackModels ?? ['gemini-3.5-flash', 'gemini-3.5-flash-lite']
   const seen = new Set<string>()
   const modelChain = [primary, ...fallbacks].filter((m) => {
     if (seen.has(m)) return false
@@ -155,7 +155,6 @@ export async function auditByBrainReflection(input: BrainReflectionInput): Promi
       model: current,
       systemInstruction: assembledPrompt,
       generationConfig: {
-        temperature,
         responseMimeType: 'application/json',
         responseSchema: REFLECTION_SCHEMA as unknown as Schema,
       },

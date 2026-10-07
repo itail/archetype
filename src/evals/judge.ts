@@ -6,8 +6,8 @@ import type {
   EvalTurnResult,
 } from './types.js'
 
-const JUDGE_MODEL = 'gemini-3.5-flash'
-const JUDGE_FALLBACK_CHAIN = ['gemini-3.1-pro-preview', 'gemini-3.1-flash-lite']
+const JUDGE_MODEL = 'gemini-3.6-flash'
+const JUDGE_FALLBACK_CHAIN = ['gemini-3.5-flash', 'gemini-3.5-flash-lite']
 const JUDGE_MAX_RETRIES = 2
 
 /**
@@ -177,7 +177,6 @@ export async function judgeEvalTurn(
       model: modelName,
       systemInstruction: JUDGE_PROMPT,
       generationConfig: {
-        temperature: 0.2,
         responseMimeType: 'application/json',
         responseSchema: schema as unknown as Schema,
       },
@@ -272,7 +271,6 @@ In addition to judging the latest turn, judge the entire conversation arc:
 - Does memory use help rather than create drift?
 - Do the actions across turns feel clean and well-timed?`,
       generationConfig: {
-        temperature: 0.2,
         responseMimeType: 'application/json',
         responseSchema: schema as unknown as Schema,
       },
@@ -343,7 +341,6 @@ Choose:
 
 Return ONLY valid JSON.`,
       generationConfig: {
-        temperature: 0.2,
         responseMimeType: 'application/json',
         responseSchema: schema as unknown as Schema,
       },

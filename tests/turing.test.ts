@@ -274,7 +274,7 @@ describe.skipIf(!API_KEY)('sample persona turing evals', () => {
     it(entry.scenario.name, async () => {
       const provider = Gemini({
         apiKey: API_KEY,
-        model: 'gemini-3.5-flash',
+        model: 'gemini-3.6-flash',
         temperature: 0.7,
       })
 
@@ -361,7 +361,7 @@ describe.skipIf(!API_KEY)('operational turn regressions', () => {
   it('keeps a clean operational contract in a live app-initiated turn', async () => {
     const baseProvider = Gemini({
       apiKey: API_KEY,
-      model: 'gemini-3.5-flash',
+      model: 'gemini-3.6-flash',
       temperature: 0.2,
     })
     let lastRequest: { systemPrompt: string; message: string } | null = null
@@ -458,7 +458,7 @@ describe.skipIf(!API_KEY)('proactive turn regressions', () => {
   it('keeps a clean proactive conversational nudge in a live app-initiated turn', async () => {
     const provider = Gemini({
       apiKey: API_KEY,
-      model: 'gemini-3.5-flash',
+      model: 'gemini-3.6-flash',
       temperature: 0.7,
     })
 

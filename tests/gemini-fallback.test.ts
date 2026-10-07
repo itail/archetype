@@ -19,7 +19,7 @@ describe('resolveFallbackChain', () => {
   })
 
   it('uses the default Gemini fallback ladder with no config and no env vars', () => {
-    expect(resolveFallbackChain('primary')).toEqual(['gemini-3.1-pro-preview', 'gemini-3.1-flash-lite'])
+    expect(resolveFallbackChain('primary')).toEqual(['gemini-3.5-flash', 'gemini-3.5-flash-lite'])
   })
 
   it('uses fallbackModels from config', () => {

@@ -19,9 +19,9 @@ export interface PromptAuditInput {
    * mode the consumer is actively using.
    */
   promptMode?: PromptMode
-  /** Optional primary Gemini model. Default: gemini-3.5-flash. */
+  /** Optional primary Gemini model. Default: gemini-3.6-flash. */
   model?: string
-  /** Optional fallback model chain. When the primary is unavailable (503/overload), the audit will try these in order. Default: ['gemini-3.1-pro-preview', 'gemini-3.1-flash-lite']. */
+  /** Optional fallback model chain. When the primary is unavailable (503/overload), the audit will try these in order. Default: ['gemini-3.5-flash', 'gemini-3.5-flash-lite']. */
   fallbackModels?: string[]
 }
 

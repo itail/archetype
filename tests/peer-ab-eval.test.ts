@@ -40,7 +40,7 @@ function createAdapter(): StorageAdapter {
   }
 }
 
-const gemini = () => Gemini({ model: 'gemini-3.5-flash', apiKey: GEMINI_API_KEY })
+const gemini = () => Gemini({ model: 'gemini-3.6-flash', apiKey: GEMINI_API_KEY })
 
 const threadEntity = {
   schema: z.object({

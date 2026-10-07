@@ -45,18 +45,31 @@ function buildFollowUpsDescription(appDescription?: string): string {
   return `${FOLLOW_UPS_CORE_DESCRIPTION}\n\nApp-specific context: ${appDescription.trim()}`
 }
 
+/**
+ * Gemini 3 thinking depth. Support varies by model: `minimal` is rejected (400)
+ * by gemini-3.7-flash, gemini-3.8-flash and gemini-3.1-pro-preview — so it is
+ * only safe when every model in the fallback chain supports it.
+ */
+export type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high'
+
 export interface GeminiConfig {
   model?: string
   apiKey?: string
+  /** @deprecated Ignored. Gemini fixed sampling to model defaults as of 3.6
+   *  Flash (custom values had no effect), and upcoming models reject the field
+   *  outright — so it is never sent. Kept only so existing configs compile. */
   temperature?: number
   timeoutMs?: number
   /** @deprecated Use fallbackModels for a full cascade chain */
   fallbackModel?: string
   /** Ordered cascade of fallback models. Each gets full retry treatment. */
   fallbackModels?: string[]
-  /** Gemini 2.5 thinking budget in tokens. Default 8192 matches pi's medium preset.
-   *  Lower values (e.g. 4096) reduce per-call latency for simpler prompts at
-   *  the cost of less chain-of-thought. Pass 0 to disable thinking entirely. */
+  /** Thinking depth. Default `medium` — the faithful successor to the former
+   *  8192-token budget (measured equivalent on 3.6/3.8-flash), and supported
+   *  by every Gemini 3 model, so it is safe across any fallback chain. */
+  thinkingLevel?: GeminiThinkingLevel
+  /** @deprecated Rejected by upcoming Gemini models (400 INVALID_ARGUMENT).
+   *  Passing it throws at construction — use `thinkingLevel` instead. */
   thinkingBudget?: number
   maxRetries?: number
   /** Use Gemini's native function-calling API instead of JSON-schema-constrained
@@ -70,8 +83,8 @@ export interface GeminiConfig {
   useFunctionCalling?: boolean
 }
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash'
-export const DEFAULT_GEMINI_FALLBACK_MODELS = ['gemini-3.1-pro-preview', 'gemini-3.1-flash-lite'] as const
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash'
+export const DEFAULT_GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'] as const
 
 /**
  * Remove Archetype's "Return one raw JSON object" output directive from the
@@ -176,11 +189,19 @@ export function resolveFallbackChain(
  * API key resolved from: config.apiKey → GEMINI_API_KEY env var.
  */
 export function Gemini(config?: GeminiConfig): LLMProvider {
+  if (config?.thinkingBudget !== undefined) {
+    // Loud, not silent: a budget expresses a real intent about thinking depth,
+    // and guessing its level equivalent would hide a behavior change.
+    throw new Error(
+      `Gemini thinkingBudget (${config.thinkingBudget}) is deprecated and will be rejected by upcoming Gemini models. ` +
+      `Use thinkingLevel: 'low' | 'medium' | 'high' instead (8192 ≈ 'medium').`,
+    )
+  }
   const modelName = config?.model ?? process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL
   const fallbackChain = resolveFallbackChain(modelName, config)
   const modelChain = [modelName, ...fallbackChain]
   const maxRetries = config?.maxRetries ?? 0
-  const defaultTemperature = config?.temperature ?? 0.7
+  const thinkingLevel: GeminiThinkingLevel = config?.thinkingLevel ?? 'medium'
   const timeoutMs = config?.timeoutMs ?? 90 * 1000
 
   return {
@@ -194,22 +215,21 @@ export function Gemini(config?: GeminiConfig): LLMProvider {
       }
 
       const genAI = new GoogleGenerativeAI(apiKey)
-      const temperature = request.temperature ?? defaultTemperature
 
-      // Thinking budget. Pi runs gemini-2.5-flash with `thinkingBudget: 8192`
-      // (its "medium" effort preset) for coding tasks. We used to pass -1
-      // (unlimited dynamic), which let the model burn its entire output
-      // budget on thinking tokens and then return MALFORMED_FUNCTION_CALL
-      // because there was no room left to emit the actual tool call. Match
-      // pi's cap so the model reasons thoroughly but leaves space for the
-      // function call args.
-      // See pi-ai's google.js getGoogleBudget() — 2.5-flash@medium => 8192.
+      // No sampling parameters (temperature/topP/topK): request.temperature is
+      // a provider-neutral field other providers honor, but Gemini fixed
+      // sampling at model defaults and upcoming models 400 on it.
+      //
+      // Thinking is bounded on purpose: unbounded dynamic thinking once burned
+      // the whole output budget and returned MALFORMED_FUNCTION_CALL with no
+      // room left for the tool call. `medium` keeps the depth the former
+      // 8192-token cap gave (pi's "medium" preset). The legacy SDK's types
+      // predate thinkingLevel; it passes generationConfig to the API verbatim.
       const generationConfig: GenerationConfig & {
-        thinkingConfig?: { thinkingBudget?: number; includeThoughts?: boolean }
+        thinkingConfig?: { thinkingLevel?: GeminiThinkingLevel; includeThoughts?: boolean }
       } = {
-        temperature,
         responseMimeType: 'application/json',
-        thinkingConfig: { thinkingBudget: config?.thinkingBudget ?? 8192 },
+        thinkingConfig: { thinkingLevel },
         ...(request.responseSchema
           ? { responseSchema: request.responseSchema as unknown as Schema }
           : {}),
