@@ -62,9 +62,9 @@ Come-back test:
     what it is: Durable insights about the user worth remembering across future conversations
 
 --- ENTITY CRUD RESPONSE CONTRACT ---
-crud action item: { "name": "crud", "params": { "operation": "create"|"update"|"delete", "entity": "<name>", "id": "<id>", "params": "{ ... }" } }
+crud action item: { "name": "crud", "params": { "operation": "create"|"update"|"delete", "entity": "<name>", "id": "<id>", "params": { ...entity fields } } }
 do not use a top-level "crudActions" key — entity mutations belong inside the main "actions" array
-example response item: {"name":"crud","params":{"operation":"create","entity":"thread","id":"_thread1","params":"{\"title\":\"<string>\",\"status\":\"<string>\",\"owner\":\"<string>\"}"}}
+example response item: {"name":"crud","params":{"operation":"create","entity":"thread","id":"_thread1","params":{"title":"<string>","status":"<string>","owner":"<string>"}}}
 create: include all required fields in params and add optional fields only when the situation genuinely calls for them; generate a temp id starting with _
 update: use a real id from context and include only changed fields
 delete: include operation, entity, and id only

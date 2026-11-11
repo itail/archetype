@@ -8,6 +8,7 @@ import {
 import { createHash } from 'node:crypto'
 import type { LLMProvider, LLMProviderRequest, LLMProviderResponse, ActionDefinition, EntityConfig, LLMProviderAttempt, LLMRequestFingerprint } from '../types.js'
 import { zodToGeminiSchema } from './zod-to-gemini.js'
+import { buildCrudParamsVariants } from '../core/crud-schema.js'
 
 const FOLLOW_UPS_CORE_DESCRIPTION =
   'Optional short phrases the USER would tap to continue the conversation — written in their voice, not yours. Example: "My right bicep is still sore" not "How is your right bicep feeling?"'
@@ -149,7 +150,46 @@ function extractFunctionDeclarationsFromSchema(
       parameters: params,
     })
   }
-  return declarations.length > 0 ? declarations : null
+  return declarations.length > 0 ? mergeSameNameDeclarations(declarations) : null
+}
+
+/**
+ * CRUD contributes one response-schema variant per entity, all named `crud`;
+ * a function declaration name must be unique. Fold same-name variants into a
+ * single tool whose `operation`/`entity` enums are the union and whose
+ * `params` is anyOf the per-entity field shapes.
+ */
+function mergeSameNameDeclarations(
+  declarations: Array<{ name: string; description: string; parameters: Record<string, unknown> }>,
+): Array<{ name: string; description: string; parameters: Record<string, unknown> }> {
+  const byName = new Map<string, typeof declarations>()
+  for (const d of declarations) byName.set(d.name, [...(byName.get(d.name) ?? []), d])
+  const merged: typeof declarations = []
+  for (const [name, group] of byName) {
+    if (group.length === 1) { merged.push(group[0]); continue }
+    const enumUnion = (field: string) => [...new Set(group.flatMap(d => {
+      const prop = (d.parameters.properties as Record<string, { enum?: string[] }> | undefined)?.[field]
+      return prop?.enum ?? []
+    }))]
+    const paramShapes = group
+      .map(d => (d.parameters.properties as Record<string, unknown> | undefined)?.params)
+      .filter((p): p is Record<string, unknown> => !!p)
+    merged.push({
+      name,
+      description: [...new Set(group.map(d => d.description))].join('\n'),
+      parameters: {
+        type: SchemaType.OBJECT,
+        properties: {
+          operation: { type: SchemaType.STRING, enum: enumUnion('operation') },
+          entity: { type: SchemaType.STRING, enum: enumUnion('entity') },
+          id: { type: SchemaType.STRING },
+          params: { anyOf: paramShapes },
+        },
+        required: ['operation', 'entity'],
+      },
+    })
+  }
+  return merged
 }
 
 /**
@@ -321,7 +361,7 @@ export function Gemini(config?: GeminiConfig): LLMProvider {
       const attempts: LLMProviderAttempt[] = []
 
       /** Attempt a single chat call with the given model name */
-      const attempt = async (targetModel: string): Promise<LLMProviderResponse> => {
+      const attempt = async (targetModel: string, startedAt: number): Promise<LLMProviderResponse> => {
         const modelInit: Parameters<typeof genAI.getGenerativeModel>[0] = {
           model: targetModel,
           systemInstruction: request.systemPrompt,
@@ -385,7 +425,7 @@ export function Gemini(config?: GeminiConfig): LLMProvider {
               `Gemini returned empty response (finishReason: ${finishReason ?? 'unknown'}). Try again.`,
             )
           }
-          attempts.push({ model: targetModel, status: 'success' })
+          attempts.push({ model: targetModel, status: 'success', durationMs: Date.now() - startedAt })
           return { text: JSON.stringify({ message: messageText, actions }), model: targetModel, requestedModel: modelName, requestFingerprint, attempts: [...attempts] }
         }
 
@@ -397,7 +437,7 @@ export function Gemini(config?: GeminiConfig): LLMProvider {
           )
         }
 
-        attempts.push({ model: targetModel, status: 'success' })
+        attempts.push({ model: targetModel, status: 'success', durationMs: Date.now() - startedAt })
         return { text, model: targetModel, requestedModel: modelName, requestFingerprint, attempts: [...attempts] }
       }
 
@@ -410,12 +450,13 @@ export function Gemini(config?: GeminiConfig): LLMProvider {
         }
 
         for (let i = 0; i <= maxRetries; i++) {
+          const attemptStartedAt = Date.now()
           try {
-            return await attempt(currentModel)
+            return await attempt(currentModel, attemptStartedAt)
           } catch (err: unknown) {
             lastError = err instanceof Error ? err : new Error(String(err))
             const retryable = isRetryable(lastError)
-            attempts.push({ model: currentModel, status: 'failed', error: lastError.message, retryable })
+            attempts.push({ model: currentModel, status: 'failed', error: lastError.message, retryable, durationMs: Date.now() - attemptStartedAt })
             if (!retryable) {
               // Schema/config errors (400) won't be fixed by retrying or falling back — fail immediately.
               throw lastError
@@ -501,39 +542,25 @@ export function buildGeminiResponseSchema(
     }
   }
 
-  // Add crud variant when entities are declared — entity mutations flow through actions
+  // Entity mutations flow through actions as `crud` items: one variant per
+  // entity (create vs update/delete), each carrying the entity's real fields
+  // as an object. See buildCrudParamsVariants for why never a string.
   if (hasEntities) {
-    const entityNames = Object.keys(options!.entities!)
-    variants.push({
-      type: SchemaType.OBJECT,
-      properties: {
-        name: {
-          type: SchemaType.STRING,
-          enum: ['crud'],
-        },
-        params: {
-          type: SchemaType.OBJECT,
-          properties: {
-            operation: {
-              type: SchemaType.STRING,
-              enum: ['create', 'update', 'delete'],
-            },
-            entity: {
-              type: SchemaType.STRING,
-              enum: entityNames,
-            },
-            id: {
-              type: SchemaType.STRING,
-            },
-            params: {
-              type: SchemaType.STRING,
-            },
+    for (const crud of buildCrudParamsVariants(options!.entities!)) {
+      const variant: Record<string, unknown> = {
+        type: SchemaType.OBJECT,
+        properties: {
+          name: {
+            type: SchemaType.STRING,
+            enum: ['crud'],
           },
-          required: ['operation', 'entity'],
+          params: crud.params,
         },
-      },
-      required: ['name', 'params'],
-    })
+        required: ['name', 'params'],
+      }
+      if (crud.description) variant.description = crud.description
+      variants.push(variant)
+    }
   }
 
   let actionItems: Record<string, unknown>

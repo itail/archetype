@@ -116,11 +116,11 @@ function buildRequiredExampleValue(zodType: z.ZodType): unknown {
 function buildExampleCrudResponseItem(entities: Record<string, EntityConfig>): string {
   const first = Object.entries(entities)[0]
   if (!first) {
-    return '{ "name": "crud", "params": { "operation": "create", "entity": "<name>", "id": "_temp1", "params": "{ ... }" } }'
+    return '{ "name": "crud", "params": { "operation": "create", "entity": "<name>", "id": "_temp1", "params": { ... } } }'
   }
 
   const [entityName, config] = first
-  const params = JSON.stringify(buildRequiredExampleValue(config.schema))
+  const params = buildRequiredExampleValue(config.schema)
   return JSON.stringify({
     name: 'crud',
     params: {
@@ -267,7 +267,7 @@ export function buildEntitiesBlock(
 
   lines.push('')
   lines.push(contractStyle === 'lean' ? '--- CRUD ---' : '--- ENTITY CRUD RESPONSE CONTRACT ---')
-  lines.push('crud action item: { "name": "crud", "params": { "operation": "create"|"update"|"delete", "entity": "<name>", "id": "<id>", "params": "{ ... }" } }')
+  lines.push('crud action item: { "name": "crud", "params": { "operation": "create"|"update"|"delete", "entity": "<name>", "id": "<id>", "params": { ...entity fields } } }')
   if (contractStyle === 'full') {
     lines.push('do not use a top-level "crudActions" key — entity mutations belong inside the main "actions" array')
   }

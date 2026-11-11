@@ -20,10 +20,10 @@ describe('buildEntitiesBlock', () => {
       },
     })
 
-    expect(prompt).toContain('"params":"{\\"title\\":\\"<string>\\"}"')
+    expect(prompt).toContain('"params":{"title":"<string>"}')
     expect(prompt).toContain('add optional fields only when the situation genuinely calls for them')
-    expect(prompt).not.toContain('\\"owner\\":\\"<string>\\"')
-    expect(prompt).not.toContain('\\"definitionOfDone\\":\\"<string>\\"')
+    expect(prompt).not.toContain('"owner":"<string>"')
+    expect(prompt).not.toContain('"definitionOfDone":"<string>"')
   })
 })
 

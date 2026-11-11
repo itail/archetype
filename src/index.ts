@@ -16,6 +16,7 @@ import type {
   WorkingSet,
   TurnTrace,
   TracedCrudAction,
+  MaintenanceTiming,
   PeerConfig,
   PeerConsultation,
   ManagedDomainCrudConfig,
@@ -147,6 +148,9 @@ export function summarizeTrace(trace: TurnTrace) {
     personaId: trace.personaId,
     correlationId: trace.correlationId,
     durationMs: trace.completedAt ? trace.completedAt - trace.startedAt : null,
+    /** What the user waited: includes managed pre-turn maintenance, which durationMs does not. */
+    totalMs: trace.completedAt ? trace.completedAt - (trace.timings?.managedStartedAt ?? trace.startedAt) : null,
+    timings: trace.timings,
     parseOk: trace.parseOk,
     repairAttempted: trace.repairAttempted,
     repairSucceeded: trace.repairSucceeded,
@@ -206,6 +210,12 @@ export interface RetrospectConfig {
   auto?: boolean
   /** Domain-specific guidelines for the retrospective prompt */
   guidelines?: string
+}
+
+/** What managed mode awaited before a turn's engine call, attached to the turn trace. */
+interface PreTurnMaintenance {
+  retrospect?: MaintenanceTiming
+  memoryReview?: MaintenanceTiming
 }
 
 export interface MemoryReviewConfig {
@@ -302,8 +312,9 @@ export function withStorage(
     return Date.now() - lastReviewedAt >= intervalMs
   }
 
-  const runAutoReview = async (): Promise<void> => {
+  const runAutoReview = async (): Promise<MaintenanceTiming> => {
     reviewInFlight = true
+    const startedAt = Date.now()
     try {
       // User memories
       const result = await reviewMemoriesFn({
@@ -336,8 +347,12 @@ export function withStorage(
       }
 
       lastReviewedAt = Date.now()
+      return { durationMs: Date.now() - startedAt }
     } catch (err) {
-      console.error('[archetype] Auto memory review failed:', err instanceof Error ? err.message : err)
+      // lastReviewedAt stays put so the next turn retries the review.
+      const error = err instanceof Error ? err.message : String(err)
+      console.error('[archetype] Auto memory review failed:', error)
+      return { durationMs: Date.now() - startedAt, error }
     } finally {
       reviewInFlight = false
     }
@@ -403,15 +418,17 @@ export function withStorage(
     promptScaffold?: import('./types.js').PromptScaffoldConfig
     extraSystemSections?: string[]
     rawMessages?: Array<{ role: string; content: string; createdAt?: string; isNote?: boolean }>
-  }): Promise<void> => {
+  }): Promise<PreTurnMaintenance> => {
+    const maintenance: PreTurnMaintenance = {}
     if (retrospectConfig?.auto) {
       const rawMessages = input.rawMessages ?? await adapter.getMessages(input.conversationId, historyLimit)
       if (shouldAutoRetrospect(rawMessages, input.timezone)) {
         const historyForRetrospect = rawMessages
           .filter(m => !m.isNote && (m.role === 'user' || m.role === 'assistant'))
           .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content }))
+        const startedAt = Date.now()
         try {
-          await runRetrospect({
+          const retrospect = await runRetrospect({
             conversationId: input.conversationId,
             context: input.context,
             timezone: input.timezone,
@@ -425,15 +442,28 @@ export function withStorage(
             guidelines: retrospectConfig.guidelines,
             history: historyForRetrospect,
           })
+          const failures = [
+            ...retrospect.trace.errors,
+            ...(retrospect.results ?? [])
+              .filter(r => r.status === 'failed')
+              .map(r => `${r.name} failed${r.error ? `: ${r.error}` : ''}`),
+          ]
+          maintenance.retrospect = {
+            durationMs: Date.now() - startedAt,
+            ...(failures.length > 0 ? { error: failures.join('; ') } : {}),
+          }
         } catch (err) {
-          console.error('[archetype] Auto retrospective failed:', err instanceof Error ? err.message : err)
+          const error = err instanceof Error ? err.message : String(err)
+          console.error('[archetype] Auto retrospective failed:', error)
+          maintenance.retrospect = { durationMs: Date.now() - startedAt, error }
         }
       }
     }
 
     if (shouldAutoReview()) {
-      await runAutoReview()
+      maintenance.memoryReview = await runAutoReview()
     }
+    return maintenance
   }
 
   const loadManagedTurnState = async (
@@ -614,6 +644,8 @@ export function withStorage(
     assistantContent: string
     actionsJson?: string | null
     saveAttachmentNotes?: boolean
+    managedStartedAt: number
+    maintenance: PreTurnMaintenance
   }): Promise<ChatResult & { conversationId: string }> => {
     await adapter.saveMessage(params.conversationId, {
       role: 'assistant',
@@ -632,6 +664,16 @@ export function withStorage(
 
     const trace = params.result.trace
     trace.completedAt = Date.now()
+    const { retrospect, memoryReview } = params.maintenance
+    trace.timings = {
+      providerCalls: [],
+      ...trace.timings,
+      managedStartedAt: params.managedStartedAt,
+      ...(retrospect ? { retrospect } : {}),
+      ...(memoryReview ? { memoryReview } : {}),
+    }
+    if (retrospect?.error) trace.errors.push(`Auto retrospective failed: ${retrospect.error}`)
+    if (memoryReview?.error) trace.errors.push(`Auto memory review failed: ${memoryReview.error}`)
     logTraceAlerts(trace)
     await persistTrace(params.conversationId, trace)
 
@@ -645,6 +687,7 @@ export function withStorage(
   const runPromptedTurn = async (
     input: ManagedPromptedTurnInput,
   ): Promise<ChatResult & { conversationId: string }> => {
+    const managedStartedAt = Date.now()
     const conversationId = await resolveConversation(
       adapter,
       input.conversationId,
@@ -652,7 +695,7 @@ export function withStorage(
       input.metadata,
     )
 
-    await runPreTurnMaintenance({
+    const maintenance = await runPreTurnMaintenance({
       conversationId,
       context: input.context,
       timezone: input.timezone,
@@ -723,6 +766,8 @@ export function withStorage(
       assistantContent: annotatedContent,
       actionsJson: annotatedActions.length > 0 ? JSON.stringify(annotatedActions) : null,
       saveAttachmentNotes: true,
+      managedStartedAt,
+      maintenance,
     })
   }
 
@@ -833,6 +878,7 @@ export function withStorage(
     engine: effectiveEngine,
 
     async chat(input: ManagedChatInput): Promise<ChatResult & { conversationId: string }> {
+      const managedStartedAt = Date.now()
       const conversationId = await resolveConversation(
         adapter,
         input.conversationId,
@@ -848,7 +894,7 @@ export function withStorage(
         isNote: false,
       })
 
-      await runPreTurnMaintenance({
+      const maintenance = await runPreTurnMaintenance({
         conversationId,
         context: input.context,
         timezone: input.timezone,
@@ -1003,6 +1049,8 @@ export function withStorage(
         assistantContent: annotatedContent,
         actionsJson: annotatedActions.length > 0 ? JSON.stringify(annotatedActions) : null,
         saveAttachmentNotes: true,
+        managedStartedAt,
+        maintenance,
       })
     },
 
@@ -1361,7 +1409,7 @@ export type {
   RenderTurnLedgerOptions,
 } from './engine/continuity.js'
 export { parseActionName, actionLabel, getActionDisplayTitle, isEntityAction } from './core/entity-helpers.js'
-export { reviewMemories, compactMemories } from './managed/memory-review.js'
+export { reviewMemories, compactMemories, MemoryReviewError } from './managed/memory-review.js'
 export { createInMemoryAdapter, type InMemoryAdapter } from './managed/in-memory-adapter.js'
 export { runAutonomousLoop } from './managed/autonomous-loop.js'
 export type {
@@ -1521,6 +1569,9 @@ export type {
   WorkingDeltaCommitState,
   WorkingSetReviewDecision,
   TurnTrace,
+  TurnTimings,
+  MaintenanceTiming,
+  ProviderCallTiming,
   TracedAction,
   TracedCrudAction,
   TracedDomainAction,
@@ -1572,6 +1623,7 @@ export type { EntityRegistry, EntityRegistryEntry } from './core/entity-registry
 export type {
   MemoryReviewOptions,
   MemoryReviewResult,
+  MemoryReviewPhase,
   CompactMemoriesOptions,
   CompactMemoriesResult,
 } from './managed/memory-review.js'

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { reviewMemories, compactMemories } from '../src/managed/memory-review.js'
+import { reviewMemories, compactMemories, MemoryReviewError } from '../src/managed/memory-review.js'
 import type { StorageAdapter, Memory, LLMProvider } from '../src/types.js'
 
 function makeMockAdapter(memories: Memory[]): StorageAdapter {
@@ -132,7 +132,7 @@ describe('reviewMemories', () => {
     expect(provider.chat).not.toHaveBeenCalled()
   })
 
-  it('handles LLM parse failure gracefully', async () => {
+  it('surfaces an LLM parse failure instead of reporting "nothing to compact"', async () => {
     const memories: Memory[] = Array.from({ length: 6 }, (_, i) => ({
       id: `m${i}`,
       content: `Memory ${i}`,
@@ -147,10 +147,13 @@ describe('reviewMemories', () => {
       chat: vi.fn().mockResolvedValue({ text: 'not valid json' }),
     }
 
-    const result = await reviewMemories({ adapter, provider })
+    const error = await reviewMemories({ adapter, provider }).catch(err => err)
 
-    expect(result.removed).toBe(0)
-    expect(result.created).toBe(0)
+    expect(error).toBeInstanceOf(MemoryReviewError)
+    expect(error.phase).toBe('parse')
+    expect(error.remainingCandidateIds).toHaveLength(6)
+    expect(adapter.saveMemory).not.toHaveBeenCalled()
+    expect(adapter.deleteMemory).not.toHaveBeenCalled()
   })
 
   it('respects maxAge parameter', async () => {
@@ -212,5 +215,139 @@ describe('reviewMemories', () => {
 
   it('deprecated compactMemories alias works', () => {
     expect(compactMemories).toBe(reviewMemories)
+  })
+})
+
+// Memory review replaces stored memories with an LLM-compacted set. Every
+// failure path must leave the user's memories intact — losing them silently
+// is the one outcome this pass can never produce.
+describe('reviewMemories durability', () => {
+  const oldDate = '2020-01-01T00:00:00.000Z'
+
+  function oldMemories(count: number, prefix = 'm'): Memory[] {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `${prefix}${i}`,
+      content: `Memory ${i}`,
+      category: 'general',
+      pinned: false,
+      createdAt: oldDate,
+    }))
+  }
+
+  function makeStoreAdapter(memories: Memory[], options: { failSaveAt?: number; failDeleteOf?: string; failRollback?: boolean } = {}) {
+    const store = [...memories]
+    const calls: string[] = []
+    let saveCount = 0
+    let nextId = 0
+    const adapter = {
+      loadMemories: vi.fn().mockImplementation(async () => [...store]),
+      saveMemory: vi.fn().mockImplementation(async (mem: Omit<Memory, 'id'>) => {
+        saveCount++
+        calls.push('save')
+        if (saveCount === options.failSaveAt) throw new Error('db write failed')
+        const id = `new-${nextId++}`
+        store.push({ ...mem, id })
+        return id
+      }),
+      deleteMemory: vi.fn().mockImplementation(async (id: string) => {
+        calls.push(`delete:${id}`)
+        if (id === options.failDeleteOf) throw new Error('db delete failed')
+        if (options.failRollback && id.startsWith('new-')) throw new Error('rollback failed')
+        const idx = store.findIndex(m => m.id === id)
+        if (idx >= 0) store.splice(idx, 1)
+      }),
+      getActiveConversation: vi.fn(),
+      createConversation: vi.fn(),
+      endConversation: vi.fn(),
+      getMessages: vi.fn(),
+      saveMessage: vi.fn(),
+      updateMemory: vi.fn(),
+    } as unknown as StorageAdapter
+    return { adapter, store, calls }
+  }
+
+  const compacted = [
+    { content: 'Merged A', category: 'general' },
+    { content: 'Merged B', category: 'general' },
+    { content: 'Merged C', category: 'general' },
+  ]
+
+  it('saves the reviewed set before deleting any candidate', async () => {
+    const { adapter, store, calls } = makeStoreAdapter(oldMemories(4))
+
+    const result = await reviewMemories({ adapter, provider: makeMockProvider(compacted) })
+
+    expect(result).toEqual({ removed: 4, created: 3 })
+    const firstDelete = calls.findIndex(c => c.startsWith('delete:'))
+    expect(calls.slice(0, firstDelete)).toEqual(['save', 'save', 'save'])
+    expect(store.map(m => m.content)).toEqual(['Merged A', 'Merged B', 'Merged C'])
+  })
+
+  it('keeps every original memory when a save fails, and rolls back partial saves', async () => {
+    const originals = oldMemories(4)
+    const { adapter, store } = makeStoreAdapter(originals, { failSaveAt: 2 })
+
+    const error = await reviewMemories({ adapter, provider: makeMockProvider(compacted) }).catch(err => err)
+
+    expect(error).toBeInstanceOf(MemoryReviewError)
+    expect(error.phase).toBe('save')
+    expect(error.savedIds).toEqual([])
+    expect(error.remainingCandidateIds).toEqual(originals.map(m => m.id))
+    expect(error.cause).toBeInstanceOf(Error)
+    expect(store).toEqual(originals)
+  })
+
+  it('reports reviewed memories it could not roll back after a save failure', async () => {
+    const originals = oldMemories(2)
+    const { adapter, store } = makeStoreAdapter(originals, { failSaveAt: 2, failRollback: true })
+
+    const error = await reviewMemories({ adapter, provider: makeMockProvider(compacted) }).catch(err => err)
+
+    expect(error.phase).toBe('save')
+    expect(error.savedIds).toEqual(['new-0'])
+    expect(store.filter(m => m.id.startsWith('m'))).toEqual(originals)
+  })
+
+  it('never loses memories when a delete fails — remaining candidates are reported', async () => {
+    const originals = oldMemories(4)
+    const { adapter, store } = makeStoreAdapter(originals, { failDeleteOf: 'm2' })
+
+    const error = await reviewMemories({ adapter, provider: makeMockProvider(compacted) }).catch(err => err)
+
+    expect(error).toBeInstanceOf(MemoryReviewError)
+    expect(error.phase).toBe('delete')
+    expect(error.savedIds).toEqual(['new-0', 'new-1', 'new-2'])
+    expect(error.remainingCandidateIds).toEqual(['m2', 'm3'])
+    expect(store.map(m => m.id).sort()).toEqual(['m2', 'm3', 'new-0', 'new-1', 'new-2'])
+  })
+
+  it('rejects a malformed reviewed set before writing anything', async () => {
+    const { adapter, store } = makeStoreAdapter(oldMemories(3))
+    const provider = makeMockProvider([
+      { content: 'Merged A', category: 'general' },
+      { content: '   ', category: 'general' },
+    ])
+
+    const error = await reviewMemories({ adapter, provider }).catch(err => err)
+
+    expect(error.phase).toBe('validate')
+    expect(adapter.saveMemory).not.toHaveBeenCalled()
+    expect(adapter.deleteMemory).not.toHaveBeenCalled()
+    expect(store).toHaveLength(3)
+  })
+
+  it('refuses craft scope unless the adapter implements every craft method', async () => {
+    // Without this guard, craft scope fell back to the user-memory methods:
+    // it loaded user memories, re-saved them as craft, and deleted the originals.
+    const { adapter, store } = makeStoreAdapter(oldMemories(3))
+    ;(adapter as StorageAdapter).loadCraftMemories = vi.fn().mockResolvedValue([])
+
+    const error = await reviewMemories({ adapter, provider: makeMockProvider(compacted), scope: 'craft' }).catch(err => err)
+
+    expect(error).toBeInstanceOf(MemoryReviewError)
+    expect(error.phase).toBe('config')
+    expect(error.message).toContain('saveCraftMemory')
+    expect(adapter.loadMemories).not.toHaveBeenCalled()
+    expect(store).toHaveLength(3)
   })
 })

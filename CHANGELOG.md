@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.33
+
+- **CRUD `params` are the entity's real object, not a JSON-encoded string.** The response schema typed the inner `params` as STRING, so the model hand-wrote JSON inside a JSON string. A quotation mark in its prose, written one escaping level too shallow, closed the string early: the whole action failed to parse and was dropped. (This happened in a production preflight brief; replayed against gemini-3.8-flash, the object contract returned 6/6 valid objects.)
+  - Each entity gets its own `crud` variant whose `params` is the entity's schema. Create keeps the entity's `required` fields (Gemini treats non-required fields as skippable); update/delete is partial and requires `id`.
+  - The prompt contract and example item show `params` as an object.
+  - Function-calling mode folds the per-entity variants back into one `crud` tool (unique function names), with `params` as an `anyOf` of the entity shapes.
+  - `separateCrudActions` and the persona path no longer re-stringify object params.
+  - String params still parse: stored history, and entities whose schema is not an object (`z.record`, …), which keep a STRING schema described as JSON-encoded.
+- **Memory review can no longer lose memories.** `reviewMemories()` / `compactMemories()` used to delete every candidate *before* saving the compacted set. A save failure partway through permanently lost the user's memories.
+  - The reviewed set is now validated, then saved, and only then are the candidates deleted.
+  - A failed save rolls back the partial saves and leaves the originals untouched.
+  - A failed delete can leave duplicates, but never a loss.
+  - Craft scope now requires `loadCraftMemories`, `saveCraftMemory` and `deleteCraftMemory`. Previously, an adapter missing them had its *user* memories loaded, re-saved as craft, and deleted.
+- **Breaking: memory review failures throw `MemoryReviewError`.** Previously a parse failure returned `{ removed: 0, created: 0 }`, which was indistinguishable from "nothing to compact".
+  - The error carries `phase` (`config | parse | validate | save | delete`), `scope`, `savedIds` and `remainingCandidateIds`, so callers know exactly what is stored.
+  - Callers that run review from a cron or route should let it surface or log it.
+  - Managed auto-review now retries on the next turn after a failure, instead of marking the review done.
+- **Turn traces account for the user's whole wait.** New `trace.timings`:
+  - `providerCalls`: one entry per provider call, either `turn` or `repair`, with `durationMs`.
+  - In managed mode: `managedStartedAt`, plus `retrospect` / `memoryReview` timings for maintenance awaited before the turn.
+  - `summarizeTrace()` adds `totalMs`. The existing `durationMs` starts at the engine call, so it never included the pre-turn retrospective.
+  - Gemini `provider.attempts[]` entries now carry `durationMs`.
+- Auto retrospective and auto memory review failures are recorded on the turn trace (`trace.errors`, `timings.*.error`), not only in `console.error`. That includes a retrospective whose response could not be parsed.
+
 ## 0.3.32
 
 - **Gemini: migrate off deprecated generation parameters.** Google is retiring `thinking_budget` (upcoming models return `400 INVALID_ARGUMENT`) and custom sampling parameters (`temperature`/`top_p`/`top_k` have had no effect since Gemini 3.6 Flash and will be rejected). The provider treats a 400 as non-retryable, so a stale parameter would fail every turn outright rather than fall back.

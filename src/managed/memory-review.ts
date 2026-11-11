@@ -24,6 +24,118 @@ export interface MemoryReviewResult {
   created: number
 }
 
+export type MemoryReviewPhase = 'config' | 'parse' | 'validate' | 'save' | 'delete'
+
+/**
+ * A review that could not complete. Thrown instead of returning zero counts so
+ * a failed pass is never mistaken for "nothing to compact".
+ *
+ * The pass saves the reviewed set before deleting anything, so no failure loses
+ * a memory: `remainingCandidateIds` are originals still stored, and `savedIds`
+ * are reviewed memories that were written and are still stored (after a delete
+ * failure these can duplicate the remaining originals).
+ */
+export class MemoryReviewError extends Error {
+  readonly phase: MemoryReviewPhase
+  readonly scope: 'user' | 'craft'
+  readonly savedIds: string[]
+  readonly remainingCandidateIds: string[]
+
+  constructor(input: {
+    phase: MemoryReviewPhase
+    scope: 'user' | 'craft'
+    message: string
+    savedIds?: string[]
+    remainingCandidateIds?: string[]
+    cause?: unknown
+  }) {
+    super(`[archetype] Memory review (${input.scope}) failed during ${input.phase}: ${input.message}`, { cause: input.cause })
+    this.name = 'MemoryReviewError'
+    this.phase = input.phase
+    this.scope = input.scope
+    this.savedIds = input.savedIds ?? []
+    this.remainingCandidateIds = input.remainingCandidateIds ?? []
+  }
+}
+
+interface ReviewedMemory {
+  content: string
+  category: string
+  source?: 'user' | 'inferred' | 'suggested'
+  stability?: Memory['stability']
+  contextHint?: string
+}
+
+interface ScopedMemoryStore {
+  load: (budget: number) => Promise<Memory[]>
+  save: (memory: Omit<Memory, 'id'>) => Promise<string>
+  delete: (id: string) => Promise<void>
+}
+
+function resolveScopedStore(adapter: StorageAdapter, scope: 'user' | 'craft'): ScopedMemoryStore {
+  if (scope === 'user') {
+    return {
+      load: budget => adapter.loadMemories({ budget, pinnedFirst: false }),
+      save: memory => adapter.saveMemory(memory),
+      delete: id => adapter.deleteMemory(id),
+    }
+  }
+  const missing = (['loadCraftMemories', 'saveCraftMemory', 'deleteCraftMemory'] as const)
+    .filter(method => typeof adapter[method] !== 'function')
+  if (missing.length > 0) {
+    throw new MemoryReviewError({
+      phase: 'config',
+      scope,
+      message: `craft scope requires the storage adapter to implement ${missing.join(', ')}`,
+    })
+  }
+  return {
+    load: budget => adapter.loadCraftMemories!({ budget }),
+    save: memory => adapter.saveCraftMemory!(memory),
+    delete: id => adapter.deleteCraftMemory!(id),
+  }
+}
+
+function parseReviewedMemories(text: string, scope: 'user' | 'craft', candidateIds: string[]): ReviewedMemory[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (err) {
+    throw new MemoryReviewError({
+      phase: 'parse',
+      scope,
+      message: `response was not valid JSON: ${text.slice(0, 200)}`,
+      remainingCandidateIds: candidateIds,
+      cause: err,
+    })
+  }
+
+  const compacted = (parsed as { compacted?: unknown } | null)?.compacted ?? []
+  if (!Array.isArray(compacted)) {
+    throw new MemoryReviewError({
+      phase: 'validate',
+      scope,
+      message: '"compacted" must be an array',
+      remainingCandidateIds: candidateIds,
+    })
+  }
+
+  const malformed = compacted.findIndex(item =>
+    typeof item?.content !== 'string' || !item.content.trim()
+    || typeof item?.category !== 'string' || !item.category.trim(),
+  )
+  if (malformed >= 0) {
+    throw new MemoryReviewError({
+      phase: 'validate',
+      scope,
+      message: `compacted[${malformed}] needs a non-empty content and category`,
+      remainingCandidateIds: candidateIds,
+    })
+  }
+
+  return compacted as ReviewedMemory[]
+}
+
 function buildReviewPrompt(options: Pick<MemoryReviewOptions, 'memoryPurpose' | 'categoryDescriptions' | 'scope'>): string {
   const isCraft = options.scope === 'craft'
   const sections: string[] = isCraft
@@ -75,7 +187,10 @@ function buildReviewPrompt(options: Pick<MemoryReviewOptions, 'memoryPurpose' | 
  * 2. Filter to old, non-pinned memories (candidates for review)
  * 3. If no candidates, skip
  * 4. Send to LLM for consolidation
- * 5. Delete old candidates, save reviewed results
+ * 5. Save reviewed results, then delete old candidates
+ *
+ * Throws MemoryReviewError when the pass cannot complete; see its docs for
+ * what is still stored.
  */
 export async function reviewMemories(
   options: MemoryReviewOptions,
@@ -92,9 +207,8 @@ export async function reviewMemories(
   } = options
 
   // 1. Load all memories (scoped)
-  const allMemories = scope === 'craft' && adapter.loadCraftMemories
-    ? await adapter.loadCraftMemories({ budget: loadBudget })
-    : await adapter.loadMemories({ budget: loadBudget, pinnedFirst: false })
+  const store = resolveScopedStore(adapter, scope)
+  const allMemories = await store.load(loadBudget)
 
   // 2. Filter candidates: old + non-pinned
   const cutoff = new Date()
@@ -133,49 +247,64 @@ export async function reviewMemories(
     message,
   })
 
-  // 5. Parse response
-  let compacted: Array<{
-    content: string
-    category: string
-    source?: 'user' | 'inferred' | 'suggested'
-    stability?: Memory['stability']
-    contextHint?: string
-  }>
-  try {
-    const parsed = JSON.parse(response.text)
-    compacted = parsed.compacted ?? []
-  } catch {
-    console.error('[archetype] Failed to parse memory review response:', response.text)
-    return { removed: 0, created: 0 }
-  }
+  // 5. Parse and validate the whole reviewed set before any write
+  const candidateIds = candidates.map(m => m.id)
+  const compacted = parseReviewedMemories(response.text, scope, candidateIds)
 
   if (compacted.length === 0) {
     return { removed: 0, created: 0 }
   }
 
-  // 6. Delete old candidates
-  const deleteFn = scope === 'craft' && adapter.deleteCraftMemory
-    ? adapter.deleteCraftMemory.bind(adapter)
-    : adapter.deleteMemory.bind(adapter)
-  for (const m of candidates) {
-    await deleteFn(m.id)
+  // 6. Save reviewed memories first — a failure here rolls back and leaves the
+  //    originals untouched.
+  const savedIds: string[] = []
+  for (const m of compacted) {
+    try {
+      savedIds.push(await store.save({
+        content: m.content,
+        category: m.category,
+        scope,
+        source: m.source,
+        stability: m.stability,
+        contextHint: m.contextHint,
+        pinned: false,
+        createdAt: new Date().toISOString(),
+      }))
+    } catch (err) {
+      const unrolled: string[] = []
+      for (const id of savedIds) {
+        try {
+          await store.delete(id)
+        } catch {
+          unrolled.push(id)
+        }
+      }
+      throw new MemoryReviewError({
+        phase: 'save',
+        scope,
+        message: `saving reviewed memory ${savedIds.length + 1}/${compacted.length} failed`
+          + (unrolled.length > 0 ? `; could not roll back ${unrolled.length} saved memories` : ''),
+        savedIds: unrolled,
+        remainingCandidateIds: candidateIds,
+        cause: err,
+      })
+    }
   }
 
-  // 7. Save reviewed memories
-  const saveFn = scope === 'craft' && adapter.saveCraftMemory
-    ? (mem: Omit<Memory, 'id'>) => adapter.saveCraftMemory!(mem)
-    : (mem: Omit<Memory, 'id'>) => adapter.saveMemory(mem)
-  for (const m of compacted) {
-    await saveFn({
-      content: m.content,
-      category: m.category,
-      scope,
-      source: m.source,
-      stability: m.stability,
-      contextHint: m.contextHint,
-      pinned: false,
-      createdAt: new Date().toISOString(),
-    })
+  // 7. Delete old candidates — a failure here can leave duplicates, never a loss.
+  for (let i = 0; i < candidates.length; i++) {
+    try {
+      await store.delete(candidates[i].id)
+    } catch (err) {
+      throw new MemoryReviewError({
+        phase: 'delete',
+        scope,
+        message: `deleting reviewed candidate ${candidates[i].id} failed after ${i}/${candidates.length} deletes`,
+        savedIds,
+        remainingCandidateIds: candidateIds.slice(i),
+        cause: err,
+      })
+    }
   }
 
   return { removed: candidates.length, created: compacted.length }

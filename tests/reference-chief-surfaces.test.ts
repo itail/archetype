@@ -74,7 +74,7 @@ describe('reference chief surfaces', () => {
     expect(request.systemPrompt).toContain('status: "open" | "done" | "canceled"?')
     expect(request.systemPrompt).toContain('[working_style]')
     expect(request.systemPrompt).not.toContain('coaching_approach')
-    expect(request.systemPrompt).toContain('"params":"{\\"title\\":\\"<string>\\"}"')
+    expect(request.systemPrompt).toContain('"params":{"title":"<string>"}')
     expect(request.systemPrompt).not.toContain('\\"owner\\":\\"<string>\\"')
     expect(request.systemPrompt).not.toContain('You are an unusually strong chief of staff')
 

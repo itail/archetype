@@ -68,12 +68,14 @@ function parseRetrospectResponse(text: string, config?: PersonaConfig): Retrospe
     for (const action of rawActions) {
       if (action.name === 'crud') {
         const p = action.params as Record<string, unknown>
-        const innerParams = typeof p.params === 'string' ? p.params : (p.params ? JSON.stringify(p.params) : undefined)
+        // Objects pass straight through; a string (stored history, an entity
+        // with no object schema) is parsed in validateCrudActions.
+        const innerParams = p.params as Record<string, unknown> | string | undefined
         crudActionsFromActions.push({
           operation: p.operation as CrudAction['operation'],
           entity: p.entity as string,
           id: p.id as string | undefined,
-          params: innerParams as unknown as Record<string, unknown> | undefined,
+          params: innerParams as Record<string, unknown> | undefined,
         })
         continue
       }
@@ -253,14 +255,18 @@ export class PersonaEngine {
     const retrospectSchema = buildRetrospectResponseSchema(this.config, effectiveEntities)
 
     const cleanHistory = stripActionAnnotations(input.history ?? [])
+    const callStartedAt = Date.now()
     const response = await this.config.provider.chat({
       systemPrompt,
       history: cleanHistory,
       message: 'Run the silent retrospective and return only the memory mutations that should change.',
       responseSchema: retrospectSchema,
     })
+    const callDurationMs = Date.now() - callStartedAt
 
-    return parseRetrospectResponse(response.text, this.config)
+    const result = parseRetrospectResponse(response.text, this.config)
+    result.trace.timings = { providerCalls: [{ purpose: 'turn', durationMs: callDurationMs }] }
+    return result
   }
 
   /**

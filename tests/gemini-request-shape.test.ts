@@ -87,6 +87,28 @@ describe('Gemini provider request shape', () => {
     }
   })
 
+  it('records how long each fallback attempt took', async () => {
+    let calls = 0
+    const provider = Gemini({ apiKey: 'k', model: 'gemini-3.8-flash', fallbackModels: ['gemini-3.7-flash'] })
+    const realRace = Promise.race.bind(Promise)
+    const raceSpy = vi.spyOn(Promise, 'race').mockImplementation(((values: Iterable<unknown>) => {
+      calls++
+      if (calls === 1) return Promise.reject(new Error('Request timed out after 1ms'))
+      return realRace(values as Iterable<Promise<unknown>>)
+    }) as typeof Promise.race)
+    let response
+    try {
+      response = await provider.chat(REQUEST)
+    } finally {
+      raceSpy.mockRestore()
+    }
+
+    expect(response.attempts).toEqual([
+      expect.objectContaining({ model: 'gemini-3.8-flash', status: 'failed', durationMs: expect.any(Number) }),
+      expect.objectContaining({ model: 'gemini-3.7-flash', status: 'success', durationMs: expect.any(Number) }),
+    ])
+  })
+
   it('a deprecated thinkingBudget fails loudly at construction, never silently remapped', () => {
     expect(() => Gemini({ apiKey: 'k', thinkingBudget: 8192 })).toThrow(/thinkingLevel/)
   })

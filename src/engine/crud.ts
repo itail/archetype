@@ -13,7 +13,8 @@ export function validateCrudActions(
   const invalid: Array<{ action: CrudAction; error: string }> = []
 
   for (const rawAction of raw) {
-    // Parse stringified params (Gemini returns JSON string since the schema uses STRING type)
+    // Params arrive as objects (the response schema types them per entity). A
+    // string still parses: stored history and entities with no object schema.
     let action = rawAction
     if (typeof rawAction.params === 'string') {
       try {
@@ -113,7 +114,7 @@ function capitalize(s: string): string {
 
 /**
  * Separate CRUD actions from regular actions in a validated action list.
- * Handles stringified params (Gemini quirk) and legacy top-level crudActions.
+ * Also accepts legacy top-level crudActions.
  */
 export function separateCrudActions(
   actions: ParsedAction[],
@@ -125,12 +126,14 @@ export function separateCrudActions(
   for (const action of actions) {
     if (action.name === 'crud') {
       const p = action.params as Record<string, unknown>
-      const innerParams = typeof p.params === 'string' ? p.params : (p.params ? JSON.stringify(p.params) : undefined)
+      // Objects pass straight through; a string (stored history, an entity
+      // with no object schema) is parsed in validateCrudActions.
+      const innerParams = p.params as Record<string, unknown> | string | undefined
       crudActions.push({
         operation: p.operation as CrudAction['operation'],
         entity: p.entity as string,
         id: p.id as string | undefined,
-        params: innerParams as unknown as Record<string, unknown> | undefined,
+        params: innerParams as Record<string, unknown> | undefined,
       })
     } else {
       nonCrudActions.push(action)

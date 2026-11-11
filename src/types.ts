@@ -77,6 +77,8 @@ export interface TurnTrace {
   llmRequest?: TracedLLMRequest
   startedAt: number
   completedAt?: number
+  /** Where this turn's wall-clock time went, including managed pre-turn maintenance. */
+  timings?: TurnTimings
 
   // Layer 1: Parse & Validate
   parseOk: boolean
@@ -97,6 +99,31 @@ export interface TurnTrace {
 
   /** Errors from the SDK pipeline and app-level domain validation. Both push here. */
   errors: string[]
+}
+
+export interface TurnTimings {
+  /**
+   * When the managed turn began, before pre-turn maintenance. `startedAt` marks
+   * the engine call, so the user waited `completedAt - managedStartedAt`.
+   * Absent for Layer 1 calls.
+   */
+  managedStartedAt?: number
+  /** Auto retrospective awaited before this turn (managed mode). */
+  retrospect?: MaintenanceTiming
+  /** Auto memory review awaited before this turn (managed mode). */
+  memoryReview?: MaintenanceTiming
+  /** Every provider call this turn made, in order. Fallback attempts are in `provider.attempts`. */
+  providerCalls: ProviderCallTiming[]
+}
+
+export interface MaintenanceTiming {
+  durationMs: number
+  error?: string
+}
+
+export interface ProviderCallTiming {
+  purpose: 'turn' | 'repair'
+  durationMs: number
 }
 
 // ─── Entity CRUD ────────────────────────────────────────────────────────────
@@ -758,6 +785,8 @@ export interface LLMProviderAttempt {
   status: 'success' | 'failed'
   error?: string
   retryable?: boolean
+  /** Wall-clock time of this attempt, excluding backoff before the next one. */
+  durationMs?: number
 }
 
 export interface LLMProviderResponse {

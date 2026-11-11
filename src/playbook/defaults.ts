@@ -67,7 +67,7 @@ export const RETROSPECTIVE_MEMORY_POLICY = `Retrospective memory policy:
 - Review memory metadata too: agent-suggested ideas should not quietly harden into user-owned truth, and temporary corrections should not become timeless rules.
 - If nothing meaningful should change, return no memory mutations.`
 
-export const RETROSPECTIVE_OUTPUT_FORMAT = `Output valid JSON. Express every memory change as an entity CRUD item in the "actions" array, exactly as the ENTITY CRUD RESPONSE CONTRACT specifies: { "name": "crud", "params": { "operation": "create"|"update"|"delete", "entity": "memory" | "craftMemory", "id": "...", "params": "{ ... }" } }. Every memory and craftMemory mutation uses that single "crud" action — there are no per-entity memory action names.
+export const RETROSPECTIVE_OUTPUT_FORMAT = `Output valid JSON. Express every memory change as an entity CRUD item in the "actions" array, exactly as the ENTITY CRUD RESPONSE CONTRACT specifies: { "name": "crud", "params": { "operation": "create"|"update"|"delete", "entity": "memory" | "craftMemory", "id": "...", "params": { ...entity fields } } }. Every memory and craftMemory mutation uses that single "crud" action — there are no per-entity memory action names.
 - This pass is silent and non-user-facing.
 - If nothing durable should change, return an empty actions array.`
 

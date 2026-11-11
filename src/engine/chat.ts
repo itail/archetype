@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { PersonaConfig, ChatInput, ChatResult, ParsedAction, CrudAction, EntityConfig, TurnTrace, TracedAction, TracedCrudAction, LLMProviderRequest, TracedLLMRequest } from '../types.js'
+import type { PersonaConfig, ChatInput, ChatResult, ParsedAction, CrudAction, EntityConfig, TurnTrace, TracedAction, TracedCrudAction, LLMProvider, LLMProviderRequest, LLMProviderResponse, ProviderCallTiming, TracedLLMRequest } from '../types.js'
 import { applyActionsToWorkingSet, summarizeWorkingSet, usesWorkingSet } from './working-set.js'
 import { separateCrudActions, validateAndTraceCrud } from './crud.js'
 import { buildChatLLMRequest } from '../core/request-builder.js'
@@ -10,6 +10,7 @@ export function createTrace(options?: { personaId?: string; correlationId?: stri
     personaId: options?.personaId,
     correlationId: options?.correlationId,
     startedAt: Date.now(),
+    timings: { providerCalls: [] },
     parseOk: false,
     repairAttempted: false,
     actions: [],
@@ -18,6 +19,22 @@ export function createTrace(options?: { personaId?: string; correlationId?: stri
     domainActions: [],
     outcomeNotes: [],
     errors: [],
+  }
+}
+
+/** Call the provider and record the call's wall-clock time on the trace. */
+export async function timedProviderChat(
+  provider: LLMProvider,
+  request: LLMProviderRequest,
+  trace: TurnTrace,
+  purpose: ProviderCallTiming['purpose'],
+): Promise<LLMProviderResponse> {
+  const startedAt = Date.now()
+  try {
+    return await provider.chat(request)
+  } finally {
+    trace.timings ??= { providerCalls: [] }
+    trace.timings.providerCalls.push({ purpose, durationMs: Date.now() - startedAt })
   }
 }
 
@@ -90,7 +107,7 @@ export async function chat(
   const trace = createTrace({ personaId: input.personaId, correlationId: input.correlationId })
   trace.llmRequest = traceLLMRequest(request)
 
-  const response = await effectiveConfig.provider.chat(request)
+  const response = await timedProviderChat(effectiveConfig.provider, request, trace, 'turn')
   trace.provider = {
     name: effectiveConfig.provider.name,
     ...(response.requestedModel ? { requestedModel: response.requestedModel } : {}),
@@ -128,6 +145,7 @@ export async function chat(
         responseSchema: request.responseSchema ?? {},
         initialText: response.text,
         invalid: validation.invalid,
+        trace,
       })
 
     if (repaired) {
@@ -327,8 +345,9 @@ async function retryInvalidActions(args: {
   responseSchema: Record<string, unknown>
   initialText: string
   invalid: InvalidActionIssue[]
+  trace: TurnTrace
 }): Promise<ParsedResponsePayload | null> {
-  const { config, input, history, systemPrompt, responseSchema, initialText, invalid } = args
+  const { config, input, history, systemPrompt, responseSchema, initialText, invalid, trace } = args
 
   console.warn(
     `[archetype] Retrying response because ${invalid.length} action(s) had invalid params: ${invalid.map(item => item.name).join(', ')}`
@@ -349,13 +368,13 @@ async function retryInvalidActions(args: {
     ...invalid.map(item => `- ${item.name}: ${item.error}`),
   ].join('\n')
 
-  const retry = await config.provider.chat({
+  const retry = await timedProviderChat(config.provider, {
     systemPrompt,
     history,
     message: repairMessage,
     responseSchema,
     attachments: input.attachments,
-  })
+  }, trace, 'repair')
 
   const repaired = parseRawResponse(retry.text)
   if (!repaired) {
