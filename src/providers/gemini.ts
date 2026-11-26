@@ -88,6 +88,35 @@ export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash'
 export const DEFAULT_GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'] as const
 
 /**
+ * Give every object in a response schema `propertyOrdering` = its declared key
+ * order (unless the caller set one). Without it, Gemini's constrained decoder
+ * emits keys alphabetically: in an object with optional fields (every update
+ * variant), once the model writes the key it means to start with, each key
+ * that sorts before it becomes unwritable — a decision update could never
+ * carry its `resolution`, and gemini-4-hydrogen, unable to write what it
+ * meant, often closed the actions array after the first card. Returns a copy.
+ */
+export function withDeclaredPropertyOrder<T>(schema: T): T {
+  if (Array.isArray(schema)) return schema.map(withDeclaredPropertyOrder) as T
+  if (!schema || typeof schema !== 'object') return schema
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
+    if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
+      // A field map, not a schema: each value is a schema, the map itself gets no ordering.
+      out[key] = Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, withDeclaredPropertyOrder(v)]))
+    } else {
+      out[key] = key === 'enum' || key === 'required' || key === 'propertyOrdering' ? value : withDeclaredPropertyOrder(value)
+    }
+  }
+  const properties = out.properties
+  if (properties && typeof properties === 'object' && !Array.isArray(properties) && !('propertyOrdering' in out)) {
+    const keys = Object.keys(properties)
+    if (keys.length > 0) out.propertyOrdering = keys
+  }
+  return out as T
+}
+
+/**
  * Remove Archetype's "Return one raw JSON object" output directive from the
  * system prompt. In function-calling mode the directive conflicts with tool
  * use — the model follows the explicit text instruction instead of calling
@@ -271,7 +300,7 @@ export function Gemini(config?: GeminiConfig): LLMProvider {
         responseMimeType: 'application/json',
         thinkingConfig: { thinkingLevel },
         ...(request.responseSchema
-          ? { responseSchema: request.responseSchema as unknown as Schema }
+          ? { responseSchema: withDeclaredPropertyOrder(request.responseSchema) as unknown as Schema }
           : {}),
       }
 

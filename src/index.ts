@@ -1328,7 +1328,7 @@ function buildCraftMemoryCrudHandler(adapter: StorageAdapter): (action: CrudActi
 
 // ─── Re-exports ──────────────────────────────────────────────────────────────
 
-export { Gemini, buildGeminiResponseSchema, buildGeminiActionOnlySchema, resolveFallbackChain } from './providers/gemini.js'
+export { Gemini, buildGeminiResponseSchema, buildGeminiActionOnlySchema, resolveFallbackChain, withDeclaredPropertyOrder } from './providers/gemini.js'
 export { zodToGeminiSchema } from './providers/zod-to-gemini.js'
 export { PersonaEngine } from './persona.js'
 export { parseBrainMarkdown, loadBrainFile, resolvePersonaBrain, getBrainSection, resolvePersonaConfigBrain } from './brain.js'

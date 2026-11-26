@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.34
+
+- **Gemini response schemas keep their declared field order.** Without `propertyOrdering`, Gemini's constrained decoder writes object keys alphabetically. In an object whose fields are optional (every update variant), once the model writes the key it means to start with, each key that sorts before it can no longer be written.
+  - In a production debrief app, every decision update lost its `resolution` on every model, so a decided call could never carry its ruling. gemini-4-hydrogen, unable to write the field it meant, often closed the actions array after that one card, while its brief still pointed at the cards it never wrote.
+  - Replays of the two failing production debriefs: 9 of 14 collapsed before the change, 0 of 16 after; every decided update now carries its ruling.
+  - The Gemini provider now sends every object with `propertyOrdering` = its declared key order (`withDeclaredPropertyOrder`, exported). An order the caller set is kept, and the caller's schema is not mutated.
+  - Public-safe live repro: `tests/property-order-live.test.ts`.
+
 ## 0.3.33
 
 - **CRUD `params` are the entity's real object, not a JSON-encoded string.** The response schema typed the inner `params` as STRING, so the model hand-wrote JSON inside a JSON string. A quotation mark in its prose, written one escaping level too shallow, closed the string early: the whole action failed to parse and was dropped. (This happened in a production preflight brief; replayed against gemini-3.8-flash, the object contract returned 6/6 valid objects.)

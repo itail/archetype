@@ -113,3 +113,72 @@ describe('Gemini provider request shape', () => {
     expect(() => Gemini({ apiKey: 'k', thinkingBudget: 8192 })).toThrow(/thinkingLevel/)
   })
 })
+
+/**
+ * Without `propertyOrdering`, Gemini's constrained decoder emits object keys in
+ * alphabetical order. An update variant has no required fields, so once the
+ * model writes the key it means to start with ("status", "what"), every key
+ * that sorts before it ("resolution", "evidenceQuotes") can no longer be
+ * written. In a production debrief app (Nov 2026), every decision update on every model lost its
+ * ruling, and gemini-4-hydrogen — unable to write the field it meant — closed
+ * the actions array after one card (9 of 14 replays of real debriefs; 0 of 16
+ * once each object carried its declared order). The order we declare is the
+ * order the model reads and writes.
+ */
+describe('Gemini response schema keeps the declared field order', () => {
+  beforeEach(() => { captured.length = 0 })
+
+  const schema = {
+    type: 'object',
+    properties: {
+      message: { type: 'string' },
+      actions: {
+        type: 'array',
+        items: {
+          anyOf: [{
+            type: 'object',
+            properties: {
+              name: { type: 'string', enum: ['crud'] },
+              params: {
+                type: 'object',
+                properties: {
+                  operation: { type: 'string' }, entity: { type: 'string' }, id: { type: 'string' },
+                  params: { type: 'object', properties: { what: { type: 'string' }, status: { type: 'string' }, resolution: { type: 'string', nullable: true } } },
+                },
+                required: ['operation', 'entity', 'id'],
+              },
+            },
+            required: ['name', 'params'],
+          }],
+        },
+      },
+    },
+    required: ['message', 'actions'],
+  }
+
+  it('gives every object its declared order, nested ones included', async () => {
+    await Gemini({ apiKey: 'k', model: 'gemini-3.8-flash' }).chat({ ...REQUEST, responseSchema: schema })
+    const sent = captured[0].generationConfig!.responseSchema as any
+    expect(sent.propertyOrdering).toEqual(['message', 'actions'])
+    const crud = sent.properties.actions.items.anyOf[0]
+    expect(crud.propertyOrdering).toEqual(['name', 'params'])
+    expect(crud.properties.params.propertyOrdering).toEqual(['operation', 'entity', 'id', 'params'])
+    expect(crud.properties.params.properties.params.propertyOrdering).toEqual(['what', 'status', 'resolution'])
+  })
+
+  it("keeps an order the caller set, and leaves the caller's schema untouched", async () => {
+    const own = { type: 'object', properties: { b: { type: 'string' }, a: { type: 'string' } }, propertyOrdering: ['a', 'b'] }
+    await Gemini({ apiKey: 'k', model: 'gemini-3.8-flash' }).chat({ ...REQUEST, responseSchema: { ...schema, properties: { ...schema.properties, own } } })
+    expect((captured[0].generationConfig!.responseSchema as any).properties.own.propertyOrdering).toEqual(['a', 'b'])
+    expect(schema).not.toHaveProperty('propertyOrdering')
+  })
+})
+
+describe('withDeclaredPropertyOrder', async () => {
+  const { withDeclaredPropertyOrder } = await import('../src/providers/gemini')
+  it('treats a field named "properties" as a field, not as a schema', () => {
+    const out = withDeclaredPropertyOrder({ type: 'object', properties: { properties: { type: 'string' }, name: { type: 'string' } } }) as any
+    expect(out.propertyOrdering).toEqual(['properties', 'name'])
+    expect(out.properties).not.toHaveProperty('propertyOrdering')
+  })
+})
