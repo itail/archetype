@@ -1556,6 +1556,7 @@ export type {
   CrudAction,
   ChatAttachment,
   LLMProvider,
+  OutputTransport,
   LLMProviderRequest,
   LLMProviderResponse,
   StagedBatch,

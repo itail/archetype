@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.35
+
+- **The output contract describes the transport the reply actually travels on.** The prompt told every model to hand-write "exactly one raw JSON object", with no code fences and no text around it, even when the provider's API was already enforcing the response schema. The model then started writing the object it had been asked for inside the first field the transport had opened, saw a wrapper around its own answer, and stopped.
+  - In a production debrief app on gemini-4-hydrogen, replies came back as valid JSON whose whole `message` was "No — wait. I must output raw JSON only, no wrapper!", with no actions. `parseOk` was true, so nothing flagged it.
+  - Replays of the stored failing request: 4 of 30 empty as sent, each one talking about the format instruction; 0 of 30 with the new contract.
+  - New `LLMProvider.outputTransport`: `'text'` (default) or `'schema'`. On `'schema'` the contract says the reply is carried as a structured object and keeps only what each field is for, and a prompted turn's message no longer asks for "the raw JSON object". The Gemini provider declares `'schema'`.
+  - Text providers are unchanged: nothing else gives their reply a shape. A custom provider that enforces `responseSchema` should declare `outputTransport: 'schema'`.
+  - `auditOperationalPromptContract` accepts either contract.
+
 ## 0.3.34
 
 - **Gemini response schemas keep their declared field order.** Without `propertyOrdering`, Gemini's constrained decoder writes object keys alphabetically. In an object whose fields are optional (every update variant), once the model writes the key it means to start with, each key that sorts before it can no longer be written.

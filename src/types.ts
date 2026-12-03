@@ -801,6 +801,8 @@ export interface LLMProviderResponse {
   attempts?: LLMProviderAttempt[]
 }
 
+export type OutputTransport = 'text' | 'schema'
+
 export interface LLMProvider {
   name: string
   /**
@@ -810,6 +812,15 @@ export interface LLMProvider {
    * opt into compact JSON transport.
    */
   historyTransport?: 'text' | 'compact-function-calls'
+  /**
+   * What gives the reply its JSON shape. `'text'` (the default): nothing but
+   * the model, so the prompt asks it to write one raw JSON object. `'schema'`:
+   * the provider's API enforces `responseSchema`, so the shape is already
+   * there and the prompt only says what each field is for. Asking a model to
+   * hand-write JSON inside a shape the transport has already opened describes
+   * a job that no longer exists, and the model acts on it.
+   */
+  outputTransport?: OutputTransport
   chat(request: LLMProviderRequest): Promise<LLMProviderResponse>
 }
 

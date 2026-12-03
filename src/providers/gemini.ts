@@ -276,6 +276,10 @@ export function Gemini(config?: GeminiConfig): LLMProvider {
   return {
     name: `gemini:${modelName}`,
     historyTransport: config?.useFunctionCalling ? 'compact-function-calls' : 'text',
+    // Every request goes out with responseMimeType JSON and the response
+    // schema, so the API gives the reply its shape (function-calling mode
+    // replaces the output contract altogether).
+    outputTransport: 'schema',
 
     async chat(request: LLMProviderRequest): Promise<LLMProviderResponse> {
       const apiKey = config?.apiKey ?? process.env.GEMINI_API_KEY

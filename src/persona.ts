@@ -186,7 +186,7 @@ export class PersonaEngine {
   async promptedTurn(input: PromptedTurnInput): Promise<ChatResult> {
     const promptMode = resolvePromptedTurnMode(input.promptMode, input.turnKind)
     const chatInput: ChatInput = {
-      ...toPromptedTurnChatInput(input),
+      ...toPromptedTurnChatInput(input, this.config.provider?.outputTransport),
       promptMode,
       // crudValidation handled below — not passed to chat() because chat()'s
       // retry adds input.message to history, and prompted turns should not

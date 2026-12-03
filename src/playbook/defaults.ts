@@ -93,11 +93,15 @@ export const RETROSPECTIVE_CRAFT_POLICY = `Craft memory reflection:
 
 // ─── Default actions output format ───────────────────────────────────────────
 
-export const ACTION_OUTPUT_FORMAT = `Output contract:
-Return exactly one raw JSON object and nothing else.
+const HAND_WRITTEN_JSON = `Return exactly one raw JSON object and nothing else.
 Do not wrap the response in markdown code fences.
-Do not add any text before or after the JSON.
-Required top-level keys:
+Do not add any text before or after the JSON.`
+
+// On a schema transport the provider's API has already given the reply its
+// JSON shape. The contract then says only that, and what each field is for.
+const SCHEMA_CARRIED_REPLY = `Your reply is carried as a structured object: the transport supplies the JSON shape, and you write the content of each field.`
+
+const ACTION_OUTPUT_FIELDS = `Required top-level keys:
 - "message": Your conversational response.
 - "actions": Array of { "name": "<actionName>", "params": { ... } }. Use [] if no actions.
 - "outcomeNotes": Array of strings describing what your actions changed. Use [] when no actions changed anything.
@@ -106,11 +110,7 @@ Optional top-level keys:
 - "diagnostics": Developer-facing setup tensions.
 - "attachmentNotes": Compact factual carry-forward notes about uploaded images when useful.`
 
-export const OPERATIONAL_ACTION_OUTPUT_FORMAT = `Output contract:
-Return exactly one raw JSON object and nothing else.
-Do not wrap the response in markdown code fences.
-Do not add any text before or after the JSON.
-Required top-level keys:
+const OPERATIONAL_ACTION_OUTPUT_FIELDS = `Required top-level keys:
 - "message": Your written brief for this operational turn.
 - "actions": Array of { "name": "<actionName>", "params": { ... } }. Use [] if no actions.
 - "outcomeNotes": Array of strings describing what your actions changed in the institution or world. Use [] when no actions changed anything.
@@ -119,10 +119,32 @@ Optional top-level keys:
 - "attachmentNotes": Compact factual carry-forward notes about uploaded images when useful. Omit when not needed.
 - Entity mutations still belong inside "actions". Do not invent a top-level "crudActions" key.`
 
+const FOCUS_ACTION_OUTPUT_FIELDS = `"message" is your private focus note for this turn's work continuity.
+"actions" is a list executed in order within this turn. Later actions run after earlier state changes, such as files written earlier in the list, but you choose the whole list before any action outcomes are known. Include a later action when it remains the right next action without seeing those outcomes; when a result could change what you do next, let that result return on the next turn first. Future turns receive factual action outcomes, not raw action payloads. When an action result appears in your current prompt, that action already happened; use it as current world state. Inner narration and action outcomes are one work stream: what you said or intended, compact action narration, then what actually happened. Action narration is not a raw action dump and should not contaminate continuity. The action list may contain one action or many related actions; it is the complete set chosen for this turn.`
+
+export const ACTION_OUTPUT_FORMAT = `Output contract:
+${HAND_WRITTEN_JSON}
+${ACTION_OUTPUT_FIELDS}`
+
+export const OPERATIONAL_ACTION_OUTPUT_FORMAT = `Output contract:
+${HAND_WRITTEN_JSON}
+${OPERATIONAL_ACTION_OUTPUT_FIELDS}`
+
 export const FOCUS_ACTION_OUTPUT_FORMAT = `Output:
 Return one raw JSON object: { "message": "...", "actions": [...] }. No markdown.
-"message" is your private focus note for this turn's work continuity.
-"actions" is a list executed in order within this turn. Later actions run after earlier state changes, such as files written earlier in the list, but you choose the whole list before any action outcomes are known. Include a later action when it remains the right next action without seeing those outcomes; when a result could change what you do next, let that result return on the next turn first. Future turns receive factual action outcomes, not raw action payloads. When an action result appears in your current prompt, that action already happened; use it as current world state. Inner narration and action outcomes are one work stream: what you said or intended, compact action narration, then what actually happened. Action narration is not a raw action dump and should not contaminate continuity. The action list may contain one action or many related actions; it is the complete set chosen for this turn.`
+${FOCUS_ACTION_OUTPUT_FIELDS}`
+
+export const SCHEMA_ACTION_OUTPUT_FORMAT = `Output contract:
+${SCHEMA_CARRIED_REPLY}
+${ACTION_OUTPUT_FIELDS}`
+
+export const SCHEMA_OPERATIONAL_ACTION_OUTPUT_FORMAT = `Output contract:
+${SCHEMA_CARRIED_REPLY}
+${OPERATIONAL_ACTION_OUTPUT_FIELDS}`
+
+export const SCHEMA_FOCUS_ACTION_OUTPUT_FORMAT = `Output:
+${SCHEMA_CARRIED_REPLY}
+${FOCUS_ACTION_OUTPUT_FIELDS}`
 
 // ─── Come-back test ──────────────────────────────────────────────────────────
 

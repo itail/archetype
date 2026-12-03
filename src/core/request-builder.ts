@@ -75,7 +75,7 @@ export function buildPromptedTurnLLMRequest(
   config: PersonaConfig,
   input: PromptedTurnInput,
 ): PreparedChatRequest & { chatInput: ChatInput } {
-  const chatInput = toPromptedTurnChatInput(input)
+  const chatInput = toPromptedTurnChatInput(input, config.provider?.outputTransport)
   const prepared = buildChatLLMRequest(config, chatInput)
   return {
     ...prepared,

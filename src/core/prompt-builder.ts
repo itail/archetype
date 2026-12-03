@@ -1,4 +1,4 @@
-import type { PersonaConfig, ChatInput, ChatSessionFrame, Memory, PromptMode, PromptOrigin, PromptScaffoldConfig, PromptedTurnPromptInput, RetrospectPromptInput } from '../types.js'
+import type { PersonaConfig, ChatInput, ChatSessionFrame, Memory, OutputTransport, PromptMode, PromptOrigin, PromptScaffoldConfig, PromptedTurnPromptInput, RetrospectPromptInput } from '../types.js'
 import { buildConversationKeystone, buildIdentityBlock } from './identity.js'
 import { buildVoiceBlock } from './voice.js'
 import { buildEQBlock } from './eq.js'
@@ -22,6 +22,9 @@ import {
   ACTION_OUTPUT_FORMAT,
   OPERATIONAL_ACTION_OUTPUT_FORMAT,
   FOCUS_ACTION_OUTPUT_FORMAT,
+  SCHEMA_ACTION_OUTPUT_FORMAT,
+  SCHEMA_OPERATIONAL_ACTION_OUTPUT_FORMAT,
+  SCHEMA_FOCUS_ACTION_OUTPUT_FORMAT,
   FOCUS_REALITY,
   EXPERT_AUTONOMY,
   DIAGNOSTICS_CHANNEL,
@@ -94,6 +97,7 @@ export interface PromptBuilderInput {
 function buildScaffoldSections(
   chatInput: ChatInput,
   promptMode: PromptMode,
+  outputTransport: OutputTransport,
 ): string[] {
   const sections: string[] = []
   const promptOrigin: PromptOrigin = chatInput.promptOrigin ?? 'user'
@@ -123,12 +127,15 @@ function buildScaffoldSections(
     sections.push(ATTACHMENT_CONTINUITY_RULES)
   }
 
+  // The contract describes the transport the reply actually travels on: a
+  // provider that enforces the response schema has already given it its shape.
+  const schemaCarried = outputTransport === 'schema'
   sections.push(
     promptMode === 'operational'
-      ? OPERATIONAL_ACTION_OUTPUT_FORMAT
+      ? (schemaCarried ? SCHEMA_OPERATIONAL_ACTION_OUTPUT_FORMAT : OPERATIONAL_ACTION_OUTPUT_FORMAT)
       : promptMode === 'focus'
-        ? FOCUS_ACTION_OUTPUT_FORMAT
-        : ACTION_OUTPUT_FORMAT
+        ? (schemaCarried ? SCHEMA_FOCUS_ACTION_OUTPUT_FORMAT : FOCUS_ACTION_OUTPUT_FORMAT)
+        : (schemaCarried ? SCHEMA_ACTION_OUTPUT_FORMAT : ACTION_OUTPUT_FORMAT)
   )
 
   return sections
@@ -285,7 +292,7 @@ export function buildSystemPrompt(input: PromptBuilderInput): string {
   }
 
   // 8-13. Playbook defaults
-  sections.push(...buildScaffoldSections(chatInput, promptMode))
+  sections.push(...buildScaffoldSections(chatInput, promptMode, config.provider?.outputTransport ?? 'text'))
 
   if (config.memory?.enabled) {
     const memoryPurpose = buildMemoryPurposeSection(config)

@@ -48,6 +48,7 @@ const CONVERSATION_MARKERS = [
   'This is a mobile chat interface.',
 ]
 
+const SCHEMA_OUTPUT_MARKER = 'Your reply is carried as a structured object: the transport supplies the JSON shape'
 const FOCUS_OUTPUT_MARKER = 'Return one raw JSON object: { "message": "...", "actions": [...] }. No markdown.'
 
 function containsAny(haystack: string, needles: string[]): boolean {
@@ -98,11 +99,15 @@ export function auditOperationalPromptContract(
     } else if (hasActionContract && countOccurrences(prompt, '--- ACTION RESPONSE CONTRACT ---') > 1) {
       issues.push({ severity: 'warn', message: 'Operational prompt contains duplicate action API contract blocks' })
     }
-    if (!prompt.includes('Return exactly one raw JSON object and nothing else.')) {
-      issues.push({ severity: 'error', message: 'Operational prompt is missing the raw JSON output contract' })
-    }
-    if (!prompt.includes('Do not wrap the response in markdown code fences.')) {
-      issues.push({ severity: 'error', message: 'Operational prompt is missing the no-code-fences output rule' })
+    // Two contracts are valid, one per output transport: hand-written JSON
+    // (text providers) or a reply the provider's schema already shapes.
+    if (!prompt.includes(SCHEMA_OUTPUT_MARKER)) {
+      if (!prompt.includes('Return exactly one raw JSON object and nothing else.')) {
+        issues.push({ severity: 'error', message: 'Operational prompt is missing the raw JSON output contract' })
+      }
+      if (!prompt.includes('Do not wrap the response in markdown code fences.')) {
+        issues.push({ severity: 'error', message: 'Operational prompt is missing the no-code-fences output rule' })
+      }
     }
     for (const marker of CONVERSATION_MARKERS) {
       if (prompt.includes(marker)) {
@@ -110,7 +115,7 @@ export function auditOperationalPromptContract(
       }
     }
   } else if (input.expectedMode === 'focus') {
-    if (!prompt.includes(FOCUS_OUTPUT_MARKER)) {
+    if (!prompt.includes(FOCUS_OUTPUT_MARKER) && !prompt.includes(SCHEMA_OUTPUT_MARKER)) {
       issues.push({ severity: 'error', message: 'Focus prompt is missing the focus JSON output contract' })
     }
     if (prompt.includes('Operational reality:')) {

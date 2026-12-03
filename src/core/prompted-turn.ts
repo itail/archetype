@@ -1,4 +1,4 @@
-import type { ChatInput, PromptedTurnInput } from '../types.js'
+import type { ChatInput, OutputTransport, PromptedTurnInput } from '../types.js'
 import { resolvePromptedTurnMode } from './prompt-mode.js'
 
 export function buildPromptedTurnFrame(input: Pick<PromptedTurnInput, 'intent' | 'label'>): string {
@@ -8,9 +8,16 @@ export function buildPromptedTurnFrame(input: Pick<PromptedTurnInput, 'intent' |
   ].filter(Boolean).join('\n')
 }
 
-export function buildPromptedTurnTransportMessage(): string {
-  return 'Use the turn instructions and structured context as the live input. ' +
-    'Return the raw JSON object described in the system prompt.'
+/**
+ * The message slot of an app-initiated turn. On a text transport it also asks
+ * for the JSON object, since nothing else shapes the reply; on a schema
+ * transport the provider's API already does.
+ */
+export function buildPromptedTurnTransportMessage(outputTransport: OutputTransport = 'text'): string {
+  const liveInput = 'Use the turn instructions and structured context as the live input.'
+  return outputTransport === 'schema'
+    ? liveInput
+    : `${liveInput} Return the raw JSON object described in the system prompt.`
 }
 
 export function buildPromptedTurnTailSections(
@@ -24,7 +31,7 @@ export function buildPromptedTurnTailSections(
   ].filter((value): value is string => Boolean(value))
 }
 
-export function toPromptedTurnChatInput(input: PromptedTurnInput): ChatInput {
+export function toPromptedTurnChatInput(input: PromptedTurnInput, outputTransport: OutputTransport = 'text'): ChatInput {
   const promptNow = input.promptNow
     ? input.promptNow instanceof Date
       ? input.promptNow
@@ -32,7 +39,7 @@ export function toPromptedTurnChatInput(input: PromptedTurnInput): ChatInput {
     : new Date()
 
   return {
-    message: buildPromptedTurnTransportMessage(),
+    message: buildPromptedTurnTransportMessage(outputTransport),
     promptMode: resolvePromptedTurnMode(input.promptMode, input.turnKind),
     history: input.history,
     memories: input.memories,
